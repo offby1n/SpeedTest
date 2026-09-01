@@ -5,71 +5,87 @@ import argparse
 import sys
 import threading
 
-Threads = []
-Res = []
+class SpeedTest:
+    def __init__(self, duration, num_threads):
+        self.duration = duration
+        self.num_threads = num_threads
+        self.threads = []
+        self.results = []
+        self.urls = ["https://fsn1-speed.hetzner.com/10GB.bin",
+    "https://nbg1-speed.hetzner.com/10GB.bin",
+    "https://hel1-speed.hetzner.com/10GB.bin",
+    "https://ash-speed.hetzner.com/10GB.bin",
+    "https://hil-speed.hetzner.com/10GB.bin",
+    "https://proof.ovh.net/files/10Gb.dat",]
 
-def threads_create(duration):
-    for i in range(4):
-        thread = threading.Thread(target=fetch_url, args=(duration,))
-        Threads.append(thread)
-    for thread in Threads:
-        thread.start()
-    
-def threads_join():
-    for thread in Threads:
-        thread.join()
+    def fetch_url(self, url):
+        try:
+            response = urllib.request.urlopen(url)
+            total_bytes = 0
+            start_of_time = time.perf_counter()
+            while True:
+                content = response.read(8192)
+                if not content:
+                    break
+                if time.perf_counter() - start_of_time >= self.duration:
+                    break
+                total_bytes += len(content)
+            self.results.append(total_bytes)
+        except Exception:
+            self.results.append(None)
+
+    def run(self):
+        for i in range(self.num_threads):
+            url = self.urls[i % len(self.urls)]
+            thread = threading.Thread(target=self.fetch_url, args=(url,))
+            self.threads.append(thread)
+        for thread in self.threads:
+            thread.start()
+        for thread in self.threads:
+            thread.join()
+
+    def calculate_speed(self):
+        total_bytes = sum(i for i in self.results if i is not None)
+        bits_per_second = (total_bytes * 8) / self.time_elapsed
+        megabits_per_second = bits_per_second / 1_000_000
+        return megabits_per_second, total_bytes
+
+    def result(self):
+        start = time.perf_counter()
+        self.run()
+        end = time.perf_counter()
+        self.time_elapsed = end - start
+        dead_threads = sum(1 for i in self.results if i is None)
+        if dead_threads > self.num_threads / 2:
+            sys.exit("Error: Too many threads failed to download data.")
+        if dead_threads > 0:
+            print(f"Warning: {dead_threads} thread(s) failed to download data.")
+        self.megabits_per_second, self.total_bytes = self.calculate_speed()
+
+    def __str__(self):
+        return f"SpeedTest Completed \nDuration: {self.time_elapsed:.2f} seconds\nThreads: {self.num_threads}\nTotal Bytes Downloaded: {self.total_bytes}\nAverage Speed: {self.megabits_per_second:.2f} Mbps"
+
+def valid_thread_count(value):
+    value = int(value)
+    if value < 1 or value > 8:
+        raise argparse.ArgumentTypeError("The number must be positive and lower than 9")
+    return value
 
 def positive_int(value):
     value = int(value)
-    if value <= 0:
-        raise argparse.ArgumentTypeError("The number must be positive")
+    if value <= 0 or value > 45:
+        raise argparse.ArgumentTypeError("The number must be positive and less than or equal to 45")
     return value
 
-def ParseArguments():
-    parser = argparse.ArgumentParser(description="Multi-threaded internet download speed test. Runs several parallel streams for a set duration and reports total Mbps.")
-   
-    parser.add_argument(
-            "-t", "--time",
-            type=positive_int,
-            default=10,
-            help="Duration of the speed test in seconds (default: 10)"
-    )
-    return parser.parse_args()
-
-
-def fetch_url(duration):
-    try:
-        response = urllib.request.urlopen("https://proof.ovh.net/files/10Gb.dat")
-        total_bytes = 0
-        start_of_time = time.perf_counter()
-        while True:
-            content = response.read(8192)
-            if not content:
-                break
-            if time.perf_counter() - start_of_time >= duration:
-                break
-            total_bytes = total_bytes + len(content)
-        Res.append(total_bytes)
-    except Exception as e:
-        print(f"Error fetching URL: {e}")
-        sys.exit("Failed to fetch the URL. Please check the URL and your internet connection.")
-
-def calculate_speed(total_bytes, duration):
-    bits_per_second = (total_bytes * 8) / duration
-    megabits_per_second = bits_per_second / 1_000_000
-    return megabits_per_second
-
-def main():
-    start = time.perf_counter()
-    threads_create(args.time)
-    threads_join()
-    end = time.perf_counter()
-    time_elapsed = end - start
-    total_bytes = sum(Res)
-    megabits_per_second = calculate_speed(total_bytes, time_elapsed)
-    print(f"Download speed: {megabits_per_second:.2f} Mbps")
-    print(f"Downloaded: {total_bytes / 1_000_000:.2f} MB in {args.time} seconds")
-
 if __name__ == "__main__":
-    args = ParseArguments()
-    main()
+    parser = argparse.ArgumentParser(description="Measure download speed.")
+    parser.add_argument("-t", "--time", type=positive_int, default=10,
+                        help="Duration of the test in seconds (default: 10)")
+    parser.add_argument("-s", "--threads", type=valid_thread_count, default=4,
+                        help="Number of threads to use (default: 4, max: 8)")
+    args = parser.parse_args()
+
+    speed_test = SpeedTest(duration=args.time, num_threads=args.threads)
+    speed_test.result()
+
+    print(speed_test)
